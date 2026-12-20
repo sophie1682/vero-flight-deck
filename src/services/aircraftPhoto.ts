@@ -13,6 +13,7 @@ export interface AircraftPhotoResponse {
   type: string | null;
   icao_type_code: string | null;
   registered_owner: string | null;
+  operator_flag_code?: string | null;
   images: AircraftPhoto | null;
 }
 

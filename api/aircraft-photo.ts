@@ -53,6 +53,7 @@ export default async function handler(
         type: data.type ?? null,
         icao_type_code: data.icao_type_code ?? null,
         registered_owner: data.registered_owner ?? null,
+        operator_flag_code: data.operator_flag_code ?? null,
         images: data.images ?? null,
     });
   } catch (error) {

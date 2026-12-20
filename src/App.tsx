@@ -26,6 +26,11 @@ import {
   fetchAircraftHistory,
   type AircraftSighting,
 } from "./services/aircraftHistory";
+import {
+  fetchAircraftPhoto,
+  type AircraftPhotoResponse,
+} from "./services/aircraftPhoto";
+import { findNoteworthyAircraft } from "./services/noteworthyAircraft";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -236,36 +241,6 @@ function calculateWindComponents(
   };
 }
 
-function getFeaturedAircraft(sightings: AircraftSighting[]) {
-  const aircraftGroups = new Map<string, AircraftSighting[]>();
-
-  for (const sighting of sightings) {
-    const existing = aircraftGroups.get(sighting.hex) ?? [];
-    existing.push(sighting);
-    aircraftGroups.set(sighting.hex, existing);
-  }
-
-  const candidates = Array.from(aircraftGroups.values())
-    .filter((group) => group.length >= 2)
-    .map((group) => {
-      const timestamps = group.map((sighting) =>
-        new Date(sighting.collected_at).getTime(),
-      );
-
-      const firstSeen = Math.min(...timestamps);
-      const lastSeen = Math.max(...timestamps);
-
-      return {
-        aircraft: group[0],
-        observationCount: group.length,
-        observationSpan: lastSeen - firstSeen,
-      };
-    })
-    .sort((a, b) => b.observationSpan - a.observationSpan);
-
-  return candidates[0] ?? null;
-}
-
 function App() {
   const [activePage, setActivePage] = useState(
     () => localStorage.getItem("vero-active-page") || "Overview",
@@ -285,9 +260,28 @@ function App() {
   const [aircraftSightings, setAircraftSightings] = useState<
     AircraftSighting[]
   >([]);
+  const [aircraftIdentifications, setAircraftIdentifications] = useState<
+    Record<string, AircraftPhotoResponse>
+  >({});
   const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const featuredAircraft = getFeaturedAircraft(aircraftSightings);
+  const featuredAircraft = aircraftSightings
+    .map((sighting) => {
+      const identification = aircraftIdentifications[sighting.hex];
+
+      if (!identification) {
+        return null;
+      }
+
+      const noteworthy = findNoteworthyAircraft(
+        identification.registration,
+        identification.manufacturer,
+        identification.type,
+      );
+
+      return noteworthy ? { sighting, identification, noteworthy } : null;
+    })
+    .find((match) => match !== null);
 
   const [densityTemperature, setDensityTemperature] = useState<string | null>(
     null,
@@ -447,6 +441,42 @@ function App() {
       window.clearInterval(interval);
     };
   }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function loadAircraftIdentifications() {
+      const uniqueHexCodes = [
+        ...new Set(aircraftSightings.map((sighting) => sighting.hex)),
+      ];
+
+      for (const hex of uniqueHexCodes) {
+        if (aircraftIdentifications[hex]) {
+          continue;
+        }
+
+        try {
+          const identification = await fetchAircraftPhoto(hex);
+
+          if (ignore) return;
+
+          setAircraftIdentifications((previous) => ({
+            ...previous,
+            [hex]: identification,
+          }));
+        } catch (error) {
+          console.error(`VERO: Unable to identify aircraft ${hex}:`, error);
+        }
+      }
+    }
+    if (aircraftSightings.length > 0) {
+      loadAircraftIdentifications();
+    }
+
+    return () => {
+      ignore = true;
+    };
+  }, [aircraftSightings, aircraftIdentifications]);
 
   useEffect(() => {
     let ignore = false;
@@ -1256,11 +1286,12 @@ function App() {
                       Registration
                     </p>
                     <p className="text-xl font-semibold text-white mt-1">
-                      {featuredAircraft.aircraft.registration || "Unknown"}
+                      {featuredAircraft.identification.registration ||
+                        "Unknown"}
                     </p>
                     <p className="text-xs text-slate-400 mt-1">
-                      {featuredAircraft.aircraft.aircraft_type ||
-                        "Type unknown"}
+                      {featuredAircraft.noteworthy.manufacturer}{" "}
+                      {featuredAircraft.noteworthy.model}
                     </p>
                   </div>
 
@@ -1269,32 +1300,38 @@ function App() {
                       Callsign
                     </p>
                     <p className="text-sm font-medium text-white mt-2">
-                      {featuredAircraft.aircraft.callsign?.trim() ||
+                      {featuredAircraft.sighting.callsign?.trim() ||
                         "Not reported"}
                     </p>
                   </div>
 
                   <div>
                     <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                      Observation span
+                      Why this aircraft?
                     </p>
-                    <p className="text-xl font-semibold text-white mt-1">
-                      {Math.floor(featuredAircraft.observationSpan / 3600000)}h{" "}
-                      {Math.floor(
-                        (featuredAircraft.observationSpan % 3600000) / 60000,
-                      )}
-                      m
+                    <p className="text-sm text-slate-300 mt-2">
+                      {featuredAircraft.noteworthy.reason}
                     </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {featuredAircraft.observationCount} recorded sightings
-                    </p>
+                    <a
+                      href={featuredAircraft.noteworthy.sourceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block text-xs text-[#69c8ed] hover:text-white mt-2"
+                    >
+                      Source: {featuredAircraft.noteworthy.sourceName} →
+                    </a>
                   </div>
                 </div>
               ) : (
-                <p className="text-sm text-slate-400">
-                  Not enough historical sightings yet. Check back as VERO
-                  collects more aircraft data.
-                </p>
+                <div>
+                  <p className="text-sm font-medium text-white">
+                    No standout encounter today
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    VERO hasn't identified an aircraft with a noteworthy story
+                    around KVRB today.
+                  </p>
+                </div>
               )}
             </section>
           </>

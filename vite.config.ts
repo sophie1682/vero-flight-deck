@@ -7,6 +7,10 @@ export default defineConfig({
 
   server: {
     proxy: {
+      '/api/aircraft-history': {
+      target: 'https://vero-flight-deck.vercel.app',
+      changeOrigin: true,
+      },
       '/api/aircraft-photo': {
         target: 'https://hexdb.io',
         changeOrigin: true,
