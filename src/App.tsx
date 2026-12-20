@@ -16,7 +16,6 @@ import {
   Thermometer,
   Gauge,
   Navigation,
-  ArrowUpRight,
   CloudLightning,
 } from "lucide-react";
 import AirspaceMap from "./components/AirspaceMap";
