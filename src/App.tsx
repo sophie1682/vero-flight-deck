@@ -23,6 +23,10 @@ import AirspaceMap from "./components/AirspaceMap";
 import { fetchMetar, type Metar } from "./services/weather";
 import { fetchTaf, type Taf, type TafCloud } from "./services/taf";
 import { fetchAircraft, type Aircraft } from "./services/aircraft";
+import {
+  fetchAircraftHistory,
+  type AircraftSighting,
+} from "./services/aircraftHistory";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -233,6 +237,36 @@ function calculateWindComponents(
   };
 }
 
+function getFeaturedAircraft(sightings: AircraftSighting[]) {
+  const aircraftGroups = new Map<string, AircraftSighting[]>();
+
+  for (const sighting of sightings) {
+    const existing = aircraftGroups.get(sighting.hex) ?? [];
+    existing.push(sighting);
+    aircraftGroups.set(sighting.hex, existing);
+  }
+
+  const candidates = Array.from(aircraftGroups.values())
+    .filter((group) => group.length >= 2)
+    .map((group) => {
+      const timestamps = group.map((sighting) =>
+        new Date(sighting.collected_at).getTime(),
+      );
+
+      const firstSeen = Math.min(...timestamps);
+      const lastSeen = Math.max(...timestamps);
+
+      return {
+        aircraft: group[0],
+        observationCount: group.length,
+        observationSpan: lastSeen - firstSeen,
+      };
+    })
+    .sort((a, b) => b.observationSpan - a.observationSpan);
+
+  return candidates[0] ?? null;
+}
+
 function App() {
   const [activePage, setActivePage] = useState(
     () => localStorage.getItem("vero-active-page") || "Overview",
@@ -249,6 +283,12 @@ function App() {
   const [aircraftList, setAircraftList] = useState<Aircraft[]>([]);
   const [aircraftLoading, setAircraftLoading] = useState(true);
   const [aircraftError, setAircraftError] = useState<string | null>(null);
+  const [aircraftSightings, setAircraftSightings] = useState<
+    AircraftSighting[]
+  >([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const featuredAircraft = getFeaturedAircraft(aircraftSightings);
 
   const [densityTemperature, setDensityTemperature] = useState<string | null>(
     null,
@@ -368,6 +408,40 @@ function App() {
     loadAircraft();
 
     const interval = window.setInterval(loadAircraft, 5 * 60 * 1000);
+
+    return () => {
+      ignore = true;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function loadAircraftHistory() {
+      try {
+        const data = await fetchAircraftHistory();
+
+        if (!ignore) {
+          setAircraftSightings(data);
+          setHistoryError(null);
+        }
+      } catch (error) {
+        console.error("VERO: Unable to load aircraft history:", error);
+
+        if (!ignore) {
+          setHistoryError("Unable to load aircraft history");
+        }
+      } finally {
+        if (!ignore) {
+          setHistoryLoading(false);
+        }
+      }
+    }
+
+    loadAircraftHistory();
+
+    const interval = window.setInterval(loadAircraftHistory, 10 * 60 * 1000);
 
     return () => {
       ignore = true;
@@ -807,13 +881,13 @@ function App() {
         return (
           <>
             <PageHeading
-              eyebrow="Tools and discoveries"
+              eyebrow="Pilot tools"
               title="Pilot Corner"
-              description="Practical aviation tools and a place to keep track of interesting aircraft encounters."
+              description="Practical aviation calculators and reference tools."
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div className="rounded-xl border border-white/10 bg-[#0d1e2d] p-5">
+              <div className="rounded-xl border border-white/10 bg-[#0d1e2d] p-5 flex flex-col h-full">
                 <div className="flex items-center gap-3 mb-5">
                   <div className="p-2 rounded-lg bg-cyan-500/10">
                     <Wind className="w-5 h-5 text-cyan-400" />
@@ -924,13 +998,13 @@ function App() {
                     setWindSpeed(null);
                     setRunwayHeading("111");
                   }}
-                  className="mt-3 text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
+                  className="mt-auto pt-3 self-start text-left text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
                 >
                   Reset to live METAR values
                 </button>
               </div>
 
-              <div className="rounded-xl border border-white/10 bg-[#0d1e2d] p-5">
+              <div className="rounded-xl border border-white/10 bg-[#0d1e2d] p-5 flex flex-col h-full">
                 <div className="flex items-center gap-3 mb-5">
                   <div className="p-2 rounded-lg bg-cyan-500/10">
                     <Thermometer className="w-5 h-5 text-cyan-400" />
@@ -1020,22 +1094,11 @@ function App() {
                     setDensityTemperature(null);
                     setDensityAltimeter(null);
                   }}
-                  className="mt-3 text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
+                  className="mt-auto pt-3 self-start text-left text-xs text-cyan-400 hover:text-cyan-300 transition-colors"
                 >
                   Reset to live METAR values
                 </button>
               </div>
-
-              <PlaceholderCard
-                title="Aircraft Encounter of the Day"
-                description="Discover an aircraft detected around Vero Beach."
-                icon={Plane}
-              />
-              <PlaceholderCard
-                title="Aircraft Collection"
-                description="Keep a personal collection of aircraft encounters."
-                icon={Compass}
-              />
             </div>
           </>
         );
@@ -1163,48 +1226,78 @@ function App() {
                 </div>
               </div>
             </section>
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              {[
-                {
-                  label: "Airspace",
-                  description: "Explore nearby aircraft on the live map.",
-                  icon: Radar,
-                },
-                {
-                  label: "Weather",
-                  description: "Check current conditions at KVRB.",
-                  icon: CloudSun,
-                },
-                {
-                  label: "Forecast",
-                  description: "View aviation forecasts and weather alerts.",
-                  icon: CalendarDays,
-                },
-                {
-                  label: "Pilot Corner",
-                  description: "Open pilot tools and aircraft discoveries.",
-                  icon: Compass,
-                },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.label}
-                    onClick={() => setActivePage(item.label)}
-                    className="text-left rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5 hover:border-[#31536a] hover:bg-[#101f30] transition"
-                  >
-                    <div className="flex items-center justify-between">
-                      <Icon size={21} className="text-[#69c8ed]" />
-                      <ArrowUpRight size={16} className="text-slate-500" />
-                    </div>
-                    <h3 className="text-sm font-semibold mt-5">{item.label}</h3>
-                    <p className="text-xs text-slate-500 mt-2 leading-relaxed">
-                      {item.description}
+
+            <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-6 mb-5">
+              <div className="flex items-center gap-2 mb-5">
+                <div className="w-9 h-9 rounded-lg bg-[#16344b] border border-[#28516b] flex items-center justify-center">
+                  <Plane size={18} className="text-[#69c8ed]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    Aircraft Encounter of the Day
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-1">
+                    A highlight from the last 24 hours around KVRB
+                  </p>
+                </div>
+              </div>
+
+              {historyLoading ? (
+                <p className="text-sm text-slate-400">
+                  Loading aircraft history...
+                </p>
+              ) : historyError ? (
+                <p className="text-sm text-slate-400">
+                  Aircraft history is currently unavailable.
+                </p>
+              ) : featuredAircraft ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                      Registration
                     </p>
-                  </button>
-                );
-              })}
-            </div>
+                    <p className="text-xl font-semibold text-white mt-1">
+                      {featuredAircraft.aircraft.registration || "Unknown"}
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {featuredAircraft.aircraft.aircraft_type ||
+                        "Type unknown"}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                      Callsign
+                    </p>
+                    <p className="text-sm font-medium text-white mt-2">
+                      {featuredAircraft.aircraft.callsign?.trim() ||
+                        "Not reported"}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                      Observation span
+                    </p>
+                    <p className="text-xl font-semibold text-white mt-1">
+                      {Math.floor(featuredAircraft.observationSpan / 3600000)}h{" "}
+                      {Math.floor(
+                        (featuredAircraft.observationSpan % 3600000) / 60000,
+                      )}
+                      m
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      {featuredAircraft.observationCount} recorded sightings
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-sm text-slate-400">
+                  Not enough historical sightings yet. Check back as VERO
+                  collects more aircraft data.
+                </p>
+              )}
+            </section>
           </>
         );
     }
