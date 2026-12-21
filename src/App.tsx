@@ -32,6 +32,7 @@ import {
 } from "./services/aircraftPhoto";
 import { findNoteworthyAircraft } from "./services/noteworthyAircraft";
 import { fetchAviationAlerts, type AviationAlerts } from "./services/alerts";
+import { fetchPireps, type Pirep } from "./services/pireps";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -260,6 +261,10 @@ function App() {
   );
   const [alertsLoading, setAlertsLoading] = useState(true);
   const [alertsError, setAlertsError] = useState<string | null>(null);
+
+  const [pireps, setPireps] = useState<Pirep[]>([]);
+  const [pirepsLoading, setPirepsLoading] = useState(true);
+  const [pirepsError, setPirepsError] = useState<string | null>(null);
 
   const [aircraftList, setAircraftList] = useState<Aircraft[]>([]);
   const [aircraftLoading, setAircraftLoading] = useState(true);
@@ -562,6 +567,40 @@ function App() {
     loadAviationAlerts();
 
     const interval = window.setInterval(loadAviationAlerts, 5 * 60 * 1000);
+
+    return () => {
+      ignore = true;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function loadPireps() {
+      try {
+        const data = await fetchPireps();
+
+        if (!ignore) {
+          setPireps(data.pireps);
+          setPirepsError(null);
+        }
+      } catch (error) {
+        console.error("VERO: Unable to load PIREPs:", error);
+
+        if (!ignore) {
+          setPirepsError("Unable to load pilot reports");
+        }
+      } finally {
+        if (!ignore) {
+          setPirepsLoading(false);
+        }
+      }
+    }
+
+    loadPireps();
+
+    const interval = window.setInterval(loadPireps, 5 * 60 * 1000);
 
     return () => {
       ignore = true;
@@ -1248,11 +1287,119 @@ function App() {
                 ) : null}
               </section>
 
-              <PlaceholderCard
-                title="PIREPs"
-                description="Pilot reports of actual weather conditions."
-                icon={Radio}
-              />
+              <div className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-sm font-semibold">Pilot reports</h3>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Recent pilot observations within 150 NM of KVRB
+                    </p>
+                  </div>
+                  <Radio className="w-4 h-4 text-[#69c8ed]" />
+                </div>
+
+                {pirepsLoading ? (
+                  <p className="text-xs text-slate-500">
+                    Loading pilot reports...
+                  </p>
+                ) : pirepsError ? (
+                  <p className="text-xs text-red-400">{pirepsError}</p>
+                ) : pireps.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No recent pilot reports available.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {pireps
+                      .filter((report) => {
+                        const age = Date.now() / 1000 - report.obsTime;
+                        return age >= 0 && age <= 6 * 60 * 60;
+                      })
+                      .sort((a, b) => b.obsTime - a.obsTime)
+                      .slice(0, 8)
+                      .map((report, index) => {
+                        const turbulence = report.tbInt1;
+                        const icing = report.icgInt1;
+
+                        const hasTurbulence = Boolean(
+                          turbulence && turbulence !== "NEG",
+                        );
+                        const hasIcing = Boolean(icing && icing !== "NEG");
+
+                        const reportType = hasTurbulence
+                          ? "Turbulence"
+                          : hasIcing
+                            ? "Icing"
+                            : turbulence === "NEG"
+                              ? "Negative turbulence"
+                              : "Pilot observation";
+
+                        const severity = hasTurbulence
+                          ? turbulence
+                          : hasIcing
+                            ? icing
+                            : null;
+
+                        const reportTime = new Date(
+                          report.obsTime * 1000,
+                        ).toLocaleTimeString("en-US", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          timeZone: "UTC",
+                          timeZoneName: "short",
+                        });
+
+                        const altitude =
+                          report.fltLvl != null
+                            ? `FL${String(report.fltLvl).padStart(3, "0")}`
+                            : "Altitude unavailable";
+
+                        return (
+                          <div
+                            key={`${report.obsTime}-${report.lat}-${report.lon}-${index}`}
+                            className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-xs font-semibold text-slate-200">
+                                  {reportType}
+                                  {severity ? ` · ${severity}` : ""}
+                                </p>
+                                <p className="text-[10px] text-slate-500 mt-1">
+                                  {report.acType || "Unknown aircraft"} ·{" "}
+                                  {altitude}
+                                </p>
+                              </div>
+                              <span className="text-[10px] text-slate-500 shrink-0">
+                                {reportTime}
+                              </span>
+                            </div>
+
+                            {(report.tbType1 || report.icgType1) && (
+                              <p className="text-[10px] text-slate-400 mt-2">
+                                {[report.tbType1, report.icgType1]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
+
+                            {report.rawOb && (
+                              <details className="mt-2">
+                                <summary className="cursor-pointer text-[10px] text-[#69c8ed] hover:text-white">
+                                  Original report
+                                </summary>
+                                <p className="text-[10px] text-slate-500 mt-2 break-words">
+                                  {report.rawOb}
+                                </p>
+                              </details>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
+
               <PlaceholderCard
                 title="Regional outlook"
                 description="A broader view of aviation weather around the area."
