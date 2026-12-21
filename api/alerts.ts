@@ -2,6 +2,7 @@ import type { VercelRequest, VercelResponse } from "@vercel/node";
 
 const BASE_URL = "https://aviationweather.gov/api/data";
 
+
 const VERO_BOUNDS = {
   minLat: 23.5,
   maxLat: 31.8,
@@ -9,41 +10,218 @@ const VERO_BOUNDS = {
   maxLon: -75.6,
 };
 
-function isRelevantToVero(feature: {
-  geometry?: { coordinates?: unknown };
-}) {
-  function getPositions(value: unknown): [number, number][] {
-    if (!Array.isArray(value)) return [];
+type Position = [number, number];
 
+function pointInBounds([lon, lat]: Position) {
+  return (
+    lon >= VERO_BOUNDS.minLon &&
+    lon <= VERO_BOUNDS.maxLon &&
+    lat >= VERO_BOUNDS.minLat &&
+    lat <= VERO_BOUNDS.maxLat
+  );
+}
+
+
+function segmentsIntersect(
+  a: Position,
+  b: Position,
+  c: Position,
+  d: Position,
+) {
+  const cross = (
+    p: Position,
+    q: Position,
+    r: Position,
+  ) =>
+    (q[0] - p[0]) * (r[1] - p[1]) -
+    (q[1] - p[1]) * (r[0] - p[0]);
+
+  const onSegment = (
+    p: Position,
+    q: Position,
+    r: Position,
+  ) =>
+    q[0] >= Math.min(p[0], r[0]) &&
+    q[0] <= Math.max(p[0], r[0]) &&
+    q[1] >= Math.min(p[1], r[1]) &&
+    q[1] <= Math.max(p[1], r[1]);
+
+  const o1 = cross(a, b, c);
+  const o2 = cross(a, b, d);
+  const o3 = cross(c, d, a);
+  const o4 = cross(c, d, b);
+
+  if (
+    ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
+    ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
+  ) {
+    return true;
+  }
+
+  if (o1 === 0 && onSegment(a, c, b)) return true;
+  if (o2 === 0 && onSegment(a, d, b)) return true;
+  if (o3 === 0 && onSegment(c, a, d)) return true;
+  if (o4 === 0 && onSegment(c, b, d)) return true;
+
+  return false;
+}
+
+
+function segmentIntersectsBounds(a: Position, b: Position) {
+  if (pointInBounds(a) || pointInBounds(b)) return true;
+
+  const corners: Position[] = [
+    [VERO_BOUNDS.minLon, VERO_BOUNDS.minLat],
+    [VERO_BOUNDS.maxLon, VERO_BOUNDS.minLat],
+    [VERO_BOUNDS.maxLon, VERO_BOUNDS.maxLat],
+    [VERO_BOUNDS.minLon, VERO_BOUNDS.maxLat],
+  ];
+
+  return corners.some((corner, index) =>
+    segmentsIntersect(
+      a,
+      b,
+      corner,
+      corners[(index + 1) % corners.length],
+    ),
+  );
+}
+
+function isRelevantToVero(feature: {
+  geometry?: {
+    type?: string;
+    coordinates?: unknown;
+  };
+}) {
+  const geometry = feature.geometry;
+  if (!geometry?.coordinates) return false;
+
+  function getPositions(value: unknown): Position[] {
     if (
+      Array.isArray(value) &&
       typeof value[0] === "number" &&
       typeof value[1] === "number"
     ) {
       return [[value[0], value[1]]];
     }
 
+    if (!Array.isArray(value)) return [];
+
     return value.flatMap(getPositions);
   }
 
-  const positions = getPositions(feature.geometry?.coordinates);
+  const positions = getPositions(geometry.coordinates);
 
   if (positions.length === 0) return false;
 
-  const longitudes = positions.map(([lon]) => lon);
-  const latitudes = positions.map(([, lat]) => lat);
+  // Points and multipoints
+  if (
+    geometry.type === "Point" ||
+    geometry.type === "MultiPoint"
+  ) {
+    return positions.some(pointInBounds);
+  }
 
-  const minLon = Math.min(...longitudes);
-  const maxLon = Math.max(...longitudes);
-  const minLat = Math.min(...latitudes);
-  const maxLat = Math.max(...latitudes);
+  // Lines and polygon boundaries
+  function checkLines(value: unknown): boolean {
+    if (!Array.isArray(value) || value.length === 0) {
+      return false;
+    }
+
+    if (
+      Array.isArray(value[0]) &&
+      typeof value[0][0] === "number"
+    ) {
+      const line = value as Position[];
+
+      return line.some(pointInBounds) ||
+        line.some((point, index) =>
+          index > 0 &&
+          segmentIntersectsBounds(line[index - 1], point),
+        );
+    }
+
+    return value.some(checkLines);
+  }
+
+  if (
+    geometry.type === "LineString" ||
+    geometry.type === "MultiLineString"
+  ) {
+    return checkLines(geometry.coordinates);
+  }
+
+  
+// Polygon and multipolygon
+if (
+  geometry.type === "Polygon" ||
+  geometry.type === "MultiPolygon"
+) {
+  const corners: Position[] = [
+    [VERO_BOUNDS.minLon, VERO_BOUNDS.minLat],
+    [VERO_BOUNDS.maxLon, VERO_BOUNDS.minLat],
+    [VERO_BOUNDS.maxLon, VERO_BOUNDS.maxLat],
+    [VERO_BOUNDS.minLon, VERO_BOUNDS.maxLat],
+  ];
+
+  function pointInRing(
+    point: Position,
+    ring: Position[],
+  ) {
+    let inside = false;
+
+    for (
+      let i = 0, j = ring.length - 1;
+      i < ring.length;
+      j = i++
+    ) {
+      const [xi, yi] = ring[i];
+      const [xj, yj] = ring[j];
+
+      const intersects =
+        yi > point[1] !== yj > point[1] &&
+        point[0] <
+          ((xj - xi) * (point[1] - yi)) /
+            (yj - yi) +
+            xi;
+
+      if (intersects) inside = !inside;
+    }
+
+    return inside;
+  }
+
+  function polygonContainsPoint(
+    polygon: Position[][],
+    point: Position,
+  ) {
+    if (!polygon.length || !pointInRing(point, polygon[0])) {
+      return false;
+    }
+
+    return !polygon.slice(1).some((hole) =>
+      pointInRing(point, hole),
+    );
+  }
+
+  const polygons =
+    geometry.type === "Polygon"
+      ? [geometry.coordinates as Position[][]]
+      : geometry.coordinates as Position[][][];
 
   return (
-    maxLon >= VERO_BOUNDS.minLon &&
-    minLon <= VERO_BOUNDS.maxLon &&
-    maxLat >= VERO_BOUNDS.minLat &&
-    minLat <= VERO_BOUNDS.maxLat
+    checkLines(geometry.coordinates) ||
+    corners.some((corner) =>
+      polygons.some((polygon) =>
+        polygonContainsPoint(polygon, corner),
+      ),
+    )
   );
 }
+
+  return false;
+}
+
 
 async function fetchAlerts(endpoint: string) {
   const response = await fetch(
