@@ -1032,10 +1032,16 @@ function App() {
                   </div>
                 )}
               </section>
+
               <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5 sm:p-6">
-                <div className="flex items-center gap-3 mb-4">
+                <div className="flex items-center gap-3 mb-5">
                   <CloudLightning size={20} className="text-[#69c8ed]" />
-                  <h2 className="text-sm font-semibold">Weather alerts</h2>
+                  <div>
+                    <h2 className="text-sm font-semibold">Weather alerts</h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Aviation alerts affecting the Vero Beach region
+                    </p>
+                  </div>
                 </div>
 
                 {alertsLoading ? (
@@ -1045,15 +1051,203 @@ function App() {
                 ) : alertsError ? (
                   <p className="text-sm text-red-400">{alertsError}</p>
                 ) : aviationAlerts ? (
-                  <div className="space-y-2 text-xs text-slate-400">
-                    <p>SIGMETs: {aviationAlerts.sigmets.length}</p>
-                    <p>G-AIRMETs: {aviationAlerts.gairmets.length}</p>
-                    <p>
-                      Center Weather Advisories: {aviationAlerts.cwas.length}
-                    </p>
+                  <div className="space-y-5">
+                    {[
+                      {
+                        label: "SIGMETs",
+                        alerts: aviationAlerts.sigmets.filter((alert) => {
+                          const validUntil = alert.properties.validTimeTo;
+
+                          return (
+                            !validUntil ||
+                            new Date(validUntil).getTime() >= Date.now()
+                          );
+                        }),
+                        color: "text-orange-400",
+                      },
+                      {
+                        label: "G-AIRMETs",
+                        alerts: aviationAlerts.gairmets.filter((alert) => {
+                          const validTime = alert.properties.validTime;
+
+                          if (!validTime) return true;
+
+                          return (
+                            new Date(validTime).getTime() >=
+                            Date.now() - 3 * 60 * 60 * 1000
+                          );
+                        }),
+                        color: "text-amber-400",
+                      },
+                      {
+                        label: "Center Weather Advisories",
+                        alerts: aviationAlerts.cwas,
+                        color: "text-red-400",
+                      },
+                    ].map((group) => (
+                      <div key={group.label}>
+                        <div className="flex items-center justify-between mb-2">
+                          <h3 className="text-xs font-semibold text-slate-300">
+                            {group.label}
+                          </h3>
+                          <span className="text-xs text-slate-500">
+                            {group.alerts.length}
+                          </span>
+                        </div>
+
+                        {group.alerts.length === 0 ? (
+                          <p className="text-xs text-slate-500 rounded-lg bg-[#111f30] p-3">
+                            No active alerts
+                          </p>
+                        ) : (
+                          <div className="space-y-2">
+                            {group.alerts.map((alert, index) => {
+                              const p = alert.properties;
+
+                              const hazardNames: Record<string, string> = {
+                                TURB: "Turbulence",
+                                "TURB-HI": "High-level turbulence",
+                                ICE: "Icing",
+                                FZLVL: "Freezing level",
+                                IFR: "Instrument flight rules",
+                                MT_OBSC: "Mountain obscuration",
+                                SFC_WND: "Strong surface winds",
+                                CONV: "Convection",
+                              };
+
+                              const hazard =
+                                hazardNames[p.hazard || ""] ||
+                                (p.hazard || "Weather alert")
+                                  .replace(/_/g, " ")
+                                  .replace(/-/g, " ");
+
+                              const formatAltitude = (value: number) =>
+                                `${value.toLocaleString("en-US")} ft`;
+
+                              const altitude =
+                                p.altitudeLow1 != null || p.altitudeHi2 != null
+                                  ? `${formatAltitude(p.altitudeLow1 ?? p.altitudeLow2 ?? 0)} – ${formatAltitude(p.altitudeHi2 ?? p.altitudeHi1 ?? 0)}`
+                                  : p.base || p.top
+                                    ? `${formatAltitude(Number(p.base ?? 0) * 100)} – ${formatAltitude(Number(p.top ?? 0) * 100)}`
+                                    : p.level
+                                      ? formatAltitude(Number(p.level) * 100)
+                                      : null;
+
+                              const start = p.validTimeFrom || p.validTime;
+                              const end = p.validTimeTo;
+
+                              const formatAlertTime = (value?: string) =>
+                                value
+                                  ? new Date(value).toLocaleString("en-US", {
+                                      month: "short",
+                                      day: "numeric",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                      timeZone: "UTC",
+                                      timeZoneName: "short",
+                                    })
+                                  : null;
+
+                              return (
+                                <div
+                                  key={`${p.tag || p.seriesId || hazard}-${index}`}
+                                  className="rounded-xl border border-white/[0.05] bg-[#111f30] p-3"
+                                >
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div>
+                                      <p className="text-xs font-semibold text-white">
+                                        {hazard}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 mt-1">
+                                        {p.product ||
+                                          p.airSigmetType ||
+                                          "Weather alert"}
+                                        {p.tag ? ` · ${p.tag}` : ""}
+                                        {p.forecast != null && p.forecast > 0
+                                          ? ` · Forecast ${p.forecast}`
+                                          : ""}
+                                        {p.seriesId ? ` · ${p.seriesId}` : ""}
+                                      </p>
+                                    </div>
+
+                                    {p.severity != null && (
+                                      <span
+                                        className={`rounded-md px-2 py-1 text-[10px] font-semibold ${
+                                          String(p.severity).toUpperCase() ===
+                                          "SEV"
+                                            ? "bg-red-400/10 text-red-400"
+                                            : String(
+                                                  p.severity,
+                                                ).toUpperCase() === "MOD"
+                                              ? "bg-amber-400/10 text-amber-400"
+                                              : "bg-white/[0.06] text-slate-400"
+                                        }`}
+                                      >
+                                        {typeof p.severity === "number"
+                                          ? `Severity ${p.severity}`
+                                          : p.severity}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex flex-wrap gap-x-4 gap-y-2 mt-3 text-[11px] text-slate-400">
+                                    {altitude && (
+                                      <span>
+                                        <span className="text-slate-500">
+                                          Altitude{" "}
+                                        </span>
+                                        {altitude}
+                                      </span>
+                                    )}
+
+                                    {start && (
+                                      <span>
+                                        <span className="text-slate-500">
+                                          Valid{" "}
+                                        </span>
+                                        {formatAlertTime(start)}
+                                        {end
+                                          ? ` – ${formatAlertTime(end)}`
+                                          : ""}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {p.dueTo && (
+                                    <p className="text-[11px] text-slate-400 mt-2">
+                                      {p.dueTo}
+                                    </p>
+                                  )}
+
+                                  {p.rawAirSigmet && (
+                                    <details className="mt-3">
+                                      <summary className="cursor-pointer text-[11px] text-[#69c8ed] hover:text-white">
+                                        View original SIGMET
+                                      </summary>
+                                      <pre className="mt-2 whitespace-pre-wrap text-[10px] leading-relaxed text-slate-400">
+                                        {p.rawAirSigmet}
+                                      </pre>
+                                    </details>
+                                  )}
+
+                                  {p.forecast != null && (
+                                    <p className="text-[10px] text-slate-500 mt-2">
+                                      {p.forecast === 0
+                                        ? "Current conditions"
+                                        : `Forecast period ${p.forecast}`}
+                                    </p>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 ) : null}
               </section>
+
               <PlaceholderCard
                 title="PIREPs"
                 description="Pilot reports of actual weather conditions."
