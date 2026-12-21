@@ -7,6 +7,10 @@ export default defineConfig({
 
   server: {
     proxy: {
+      '/api/alerts': {
+      target: 'https://vero-flight-deck.vercel.app',
+      changeOrigin: true,
+      },
       '/api/aircraft-history': {
       target: 'https://vero-flight-deck.vercel.app',
       changeOrigin: true,

@@ -31,6 +31,7 @@ import {
   type AircraftPhotoResponse,
 } from "./services/aircraftPhoto";
 import { findNoteworthyAircraft } from "./services/noteworthyAircraft";
+import { fetchAviationAlerts, type AviationAlerts } from "./services/alerts";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -254,6 +255,12 @@ function App() {
   const [tafLoading, setTafLoading] = useState(true);
   const [tafError, setTafError] = useState<string | null>(null);
 
+  const [aviationAlerts, setAviationAlerts] = useState<AviationAlerts | null>(
+    null,
+  );
+  const [alertsLoading, setAlertsLoading] = useState(true);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
+
   const [aircraftList, setAircraftList] = useState<Aircraft[]>([]);
   const [aircraftLoading, setAircraftLoading] = useState(true);
   const [aircraftError, setAircraftError] = useState<string | null>(null);
@@ -466,9 +473,25 @@ function App() {
           }));
         } catch (error) {
           console.error(`VERO: Unable to identify aircraft ${hex}:`, error);
+
+          if (ignore) return;
+
+          setAircraftIdentifications((previous) => ({
+            ...previous,
+            [hex]: {
+              hex,
+              registration: null,
+              manufacturer: null,
+              type: null,
+              icao_type_code: null,
+              registered_owner: null,
+              images: null,
+            },
+          }));
         }
       }
     }
+
     if (aircraftSightings.length > 0) {
       loadAircraftIdentifications();
     }
@@ -505,6 +528,40 @@ function App() {
     loadTaf();
 
     const interval = window.setInterval(loadTaf, 5 * 60 * 1000);
+
+    return () => {
+      ignore = true;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function loadAviationAlerts() {
+      try {
+        const data = await fetchAviationAlerts();
+
+        if (!ignore) {
+          setAviationAlerts(data);
+          setAlertsError(null);
+        }
+      } catch (error) {
+        console.error("VERO: Unable to load aviation alerts:", error);
+
+        if (!ignore) {
+          setAlertsError("Unable to load aviation alerts");
+        }
+      } finally {
+        if (!ignore) {
+          setAlertsLoading(false);
+        }
+      }
+    }
+
+    loadAviationAlerts();
+
+    const interval = window.setInterval(loadAviationAlerts, 5 * 60 * 1000);
 
     return () => {
       ignore = true;
@@ -882,16 +939,121 @@ function App() {
             />
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <PlaceholderCard
-                title="Forecast timeline"
-                description="Explore upcoming conditions and changes over time."
-                icon={CalendarDays}
-              />
-              <PlaceholderCard
-                title="Weather alerts"
-                description="Relevant SIGMETs, G-AIRMETs and Center Weather Advisories."
-                icon={CloudLightning}
-              />
+              <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5 sm:p-6">
+                <div className="flex items-center justify-between mb-5">
+                  <div>
+                    <h2 className="text-sm font-semibold">Forecast timeline</h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      KVRB · TAF outlook
+                    </p>
+                  </div>
+                  <CalendarDays size={20} className="text-[#69c8ed]" />
+                </div>
+
+                {tafLoading ? (
+                  <p className="text-sm text-slate-400">Loading forecast...</p>
+                ) : tafError || !taf ? (
+                  <p className="text-sm text-red-400">
+                    {tafError || "Forecast data unavailable"}
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {taf.fcsts.map((period, index) => {
+                      const isActive =
+                        Date.now() / 1000 >= period.timeFrom &&
+                        Date.now() / 1000 < period.timeTo;
+
+                      const category = getFlightCategory(
+                        period.visib,
+                        getCeiling(period.clouds),
+                      );
+
+                      const categoryColors: Record<string, string> = {
+                        VFR: "text-green-400",
+                        MVFR: "text-blue-400",
+                        IFR: "text-red-400",
+                        LIFR: "text-purple-400",
+                      };
+
+                      return (
+                        <div
+                          key={`${period.timeFrom}-${index}`}
+                          className={`rounded-xl border p-4 ${
+                            isActive
+                              ? "border-cyan-400/40 bg-cyan-400/5"
+                              : "border-white/[0.05] bg-[#111f30]"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3 mb-3">
+                            <span className="text-xs text-slate-300">
+                              {formatTafTime(period.timeFrom)}
+                              {" – "}
+                              {formatTafTime(period.timeTo)}
+                            </span>
+
+                            <span
+                              className={`text-xs font-semibold ${
+                                category
+                                  ? categoryColors[category]
+                                  : "text-slate-500"
+                              }`}
+                            >
+                              {category || "Unavailable"}
+                              {isActive && " · NOW"}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+                            <span className="text-slate-400">
+                              <Wind size={13} className="inline mr-1" />
+                              {period.wdir === "VRB"
+                                ? "Variable"
+                                : period.wdir != null
+                                  ? `${period.wdir}°`
+                                  : "—"}
+                              {" / "}
+                              {period.wspd ?? "—"} kt
+                            </span>
+
+                            <span className="text-slate-400">
+                              <Eye size={13} className="inline mr-1" />
+                              {period.visib ?? "—"} SM
+                            </span>
+
+                            <span className="text-slate-400">
+                              {period.wxString
+                                ? formatWeatherCondition(period.wxString)
+                                : "No significant weather"}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+              <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5 sm:p-6">
+                <div className="flex items-center gap-3 mb-4">
+                  <CloudLightning size={20} className="text-[#69c8ed]" />
+                  <h2 className="text-sm font-semibold">Weather alerts</h2>
+                </div>
+
+                {alertsLoading ? (
+                  <p className="text-sm text-slate-400">
+                    Loading aviation alerts...
+                  </p>
+                ) : alertsError ? (
+                  <p className="text-sm text-red-400">{alertsError}</p>
+                ) : aviationAlerts ? (
+                  <div className="space-y-2 text-xs text-slate-400">
+                    <p>SIGMETs: {aviationAlerts.sigmets.length}</p>
+                    <p>G-AIRMETs: {aviationAlerts.gairmets.length}</p>
+                    <p>
+                      Center Weather Advisories: {aviationAlerts.cwas.length}
+                    </p>
+                  </div>
+                ) : null}
+              </section>
               <PlaceholderCard
                 title="PIREPs"
                 description="Pilot reports of actual weather conditions."
@@ -1256,74 +1418,113 @@ function App() {
               </div>
             </section>
 
-            <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-6 mb-5">
-              <div className="flex items-center gap-2 mb-5">
-                <div className="w-9 h-9 rounded-lg bg-[#16344b] border border-[#28516b] flex items-center justify-center">
+            <section className="rounded-2xl border border-white/[0.10] bg-[#0d1928] overflow-hidden mb-5">
+              {/* Card heading */}
+              <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.08]">
+                <div className="flex items-center gap-3">
                   <Plane size={18} className="text-[#69c8ed]" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-white">
+                  <h2 className="text-sm font-semibold uppercase tracking-[0.16em] text-[#dce8f4]">
                     Aircraft Encounter of the Day
                   </h2>
-                  <p className="text-xs text-slate-500 mt-1">
-                    A highlight from the last 24 hours around KVRB
-                  </p>
                 </div>
+                <span className="text-[10px] uppercase tracking-wider text-slate-500">
+                  KVRB · Last 24 hours
+                </span>
               </div>
 
               {historyLoading ? (
-                <p className="text-sm text-slate-400">
+                <p className="p-6 text-sm text-slate-400">
                   Loading aircraft history...
                 </p>
               ) : historyError ? (
-                <p className="text-sm text-slate-400">
+                <p className="p-6 text-sm text-slate-400">
                   Aircraft history is currently unavailable.
                 </p>
               ) : featuredAircraft ? (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                      Registration
-                    </p>
-                    <p className="text-xl font-semibold text-white mt-1">
-                      {featuredAircraft.identification.registration ||
-                        "Unknown"}
-                    </p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      {featuredAircraft.noteworthy.manufacturer}{" "}
-                      {featuredAircraft.noteworthy.model}
-                    </p>
+                <>
+                  {/* Aircraft photograph */}
+                  <div className="relative h-40 sm:h-56 bg-[#111f30] overflow-hidden">
+                    {featuredAircraft.identification.images?.full ||
+                    featuredAircraft.identification.images?.thumbnail ? (
+                      <img
+                        src={
+                          featuredAircraft.identification.images?.full ||
+                          featuredAircraft.identification.images?.thumbnail ||
+                          ""
+                        }
+                        alt={`${featuredAircraft.identification.registration || "Featured aircraft"} - ${featuredAircraft.noteworthy.manufacturer} ${featuredAircraft.noteworthy.model}`}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <Plane
+                          size={72}
+                          strokeWidth={1}
+                          className="text-slate-600"
+                        />
+                      </div>
+                    )}
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0d1928] via-transparent to-transparent" />
                   </div>
 
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                      Callsign
-                    </p>
-                    <p className="text-sm font-medium text-white mt-2">
-                      {featuredAircraft.sighting.callsign?.trim() ||
-                        "Not reported"}
-                    </p>
-                  </div>
+                  {/* Aircraft details */}
+                  <div className="p-6 sm:p-8">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                          <h3 className="text-3xl sm:text-4xl font-bold tracking-wide text-white">
+                            {featuredAircraft.identification.registration ||
+                              "Unknown"}
+                          </h3>
+                          <span className="text-lg text-slate-300">
+                            {featuredAircraft.noteworthy.manufacturer}{" "}
+                            {featuredAircraft.noteworthy.model}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-400 italic mt-2">
+                          {featuredAircraft.noteworthy.category}
+                        </p>
+                      </div>
 
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                      Why this aircraft?
-                    </p>
-                    <p className="text-sm text-slate-300 mt-2">
-                      {featuredAircraft.noteworthy.reason}
-                    </p>
-                    <a
-                      href={featuredAircraft.noteworthy.sourceUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-block text-xs text-[#69c8ed] hover:text-white mt-2"
-                    >
-                      Source: {featuredAircraft.noteworthy.sourceName} →
-                    </a>
+                      <div className="flex items-center gap-2 rounded-full border border-[#28516b] bg-[#16344b]/60 px-4 py-2 self-start">
+                        <Plane size={15} className="text-[#69c8ed]" />
+                        <span className="text-xs text-slate-300">
+                          {featuredAircraft.noteworthy.category}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-6 mt-7">
+                      <div>
+                        <p className="text-sm leading-relaxed text-slate-300">
+                          {featuredAircraft.noteworthy.reason}
+                        </p>
+
+                        <a
+                          href={featuredAircraft.noteworthy.sourceUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 text-sm text-[#69c8ed] hover:text-white mt-5 transition-colors"
+                        >
+                          {featuredAircraft.noteworthy.sourceName}
+                          <span>↗</span>
+                        </a>
+                      </div>
+
+                      <div className="md:border-l md:border-white/[0.10] md:pl-6 md:min-w-[170px]">
+                        <p className="text-[10px] uppercase tracking-wider text-slate-500">
+                          Callsign
+                        </p>
+                        <p className="text-sm font-medium text-white mt-2">
+                          {featuredAircraft.sighting.callsign?.trim() ||
+                            "Not reported"}
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                </>
               ) : (
-                <div>
+                <div className="p-6">
                   <p className="text-sm font-medium text-white">
                     No standout encounter today
                   </p>
