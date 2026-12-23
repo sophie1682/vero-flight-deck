@@ -33,6 +33,10 @@ import {
 import { findNoteworthyAircraft } from "./services/noteworthyAircraft";
 import { fetchAviationAlerts, type AviationAlerts } from "./services/alerts";
 import { fetchPireps, type Pirep } from "./services/pireps";
+import {
+  fetchRegionalOutlook,
+  type RegionalOutlookResponse,
+} from "./services/regionalOutlook";
 
 const navigation = [
   { label: "Overview", icon: LayoutDashboard },
@@ -59,29 +63,6 @@ function PageHeading({
       <h1 className="text-2xl font-semibold mt-2">{title}</h1>
       <p className="text-sm text-slate-500 mt-1">{description}</p>
     </div>
-  );
-}
-
-function PlaceholderCard({
-  title,
-  description,
-  icon: Icon,
-}: {
-  title: string;
-  description: string;
-  icon: typeof Wind;
-}) {
-  return (
-    <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5">
-      <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        <Icon size={19} className="text-[#69c8ed]" />
-      </div>
-      <p className="text-xs text-slate-500 mt-2">{description}</p>
-      <div className="mt-6 rounded-xl border border-dashed border-white/[0.08] bg-[#0a1624] p-5 text-sm text-slate-500">
-        Data connection coming next
-      </div>
-    </section>
   );
 }
 
@@ -265,6 +246,13 @@ function App() {
   const [pireps, setPireps] = useState<Pirep[]>([]);
   const [pirepsLoading, setPirepsLoading] = useState(true);
   const [pirepsError, setPirepsError] = useState<string | null>(null);
+
+  const [regionalOutlook, setRegionalOutlook] =
+    useState<RegionalOutlookResponse | null>(null);
+  const [regionalOutlookLoading, setRegionalOutlookLoading] = useState(true);
+  const [regionalOutlookError, setRegionalOutlookError] = useState<
+    string | null
+  >(null);
 
   const [aircraftList, setAircraftList] = useState<Aircraft[]>([]);
   const [aircraftLoading, setAircraftLoading] = useState(true);
@@ -601,6 +589,40 @@ function App() {
     loadPireps();
 
     const interval = window.setInterval(loadPireps, 5 * 60 * 1000);
+
+    return () => {
+      ignore = true;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function loadRegionalOutlook() {
+      try {
+        const data = await fetchRegionalOutlook();
+
+        if (!ignore) {
+          setRegionalOutlook(data);
+          setRegionalOutlookError(null);
+        }
+      } catch (error) {
+        console.error("VERO: Unable to load regional outlook:", error);
+
+        if (!ignore) {
+          setRegionalOutlookError("Unable to load regional outlook");
+        }
+      } finally {
+        if (!ignore) {
+          setRegionalOutlookLoading(false);
+        }
+      }
+    }
+
+    loadRegionalOutlook();
+
+    const interval = window.setInterval(loadRegionalOutlook, 30 * 60 * 1000);
 
     return () => {
       ignore = true;
@@ -1400,11 +1422,90 @@ function App() {
                 )}
               </div>
 
-              <PlaceholderCard
-                title="Regional outlook"
-                description="A broader view of aviation weather around the area."
-                icon={Navigation}
-              />
+              <section className="rounded-2xl border border-white/[0.08] bg-[#0d1928] p-5 sm:p-6">
+                <div className="flex items-center justify-between gap-3 mb-5">
+                  <div>
+                    <h2 className="text-sm font-semibold">Regional outlook</h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      Vero Beach area · Next 24 hours · NWS forecast
+                    </p>
+                  </div>
+                  <Navigation size={20} className="text-[#69c8ed]" />
+                </div>
+
+                {regionalOutlookLoading ? (
+                  <p className="text-sm text-slate-400">
+                    Loading regional forecast...
+                  </p>
+                ) : regionalOutlookError ? (
+                  <p className="text-sm text-red-400">{regionalOutlookError}</p>
+                ) : !regionalOutlook || regionalOutlook.periods.length === 0 ? (
+                  <p className="text-sm text-slate-400">
+                    Regional forecast currently unavailable.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                      {regionalOutlook.periods.map((period) => (
+                        <div
+                          key={period.number}
+                          className="rounded-xl border border-white/[0.06] bg-[#111f30] p-3"
+                        >
+                          <p className="text-xs font-medium text-slate-300">
+                            {period.name ||
+                              new Date(period.startTime).toLocaleTimeString(
+                                "en-US",
+                                { hour: "numeric" },
+                              )}
+                          </p>
+
+                          <div className="flex items-center gap-2 my-2">
+                            {period.icon && (
+                              <img
+                                src={period.icon}
+                                alt={period.shortForecast}
+                                className="w-10 h-10 object-contain"
+                              />
+                            )}
+                            <span className="text-xl font-semibold text-white">
+                              {period.temperature}°
+                              <span className="text-xs text-slate-500">
+                                {period.temperatureUnit}
+                              </span>
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-slate-300 min-h-8">
+                            {period.shortForecast}
+                          </p>
+
+                          <div className="space-y-1 mt-3 text-[10px] text-slate-400">
+                            <p>
+                              <Eye size={11} className="inline mr-1" />
+                              Rain:{" "}
+                              {period.probabilityOfPrecipitation?.value != null
+                                ? `${period.probabilityOfPrecipitation.value}%`
+                                : "N/A"}
+                            </p>
+                            <p>
+                              <Wind size={11} className="inline mr-1" />
+                              {period.windDirection} {period.windSpeed}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <p className="text-[10px] text-slate-600 mt-4">
+                      Source: National Weather Service · Forecast updated{" "}
+                      {new Date(regionalOutlook.updated).toLocaleTimeString(
+                        "en-US",
+                        { hour: "2-digit", minute: "2-digit" },
+                      )}
+                    </p>
+                  </>
+                )}
+              </section>
             </div>
           </>
         );
