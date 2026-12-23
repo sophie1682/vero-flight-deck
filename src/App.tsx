@@ -1755,8 +1755,7 @@ function App() {
                 </h2>
                 <p className="text-sm text-slate-400 mt-2 leading-relaxed">
                   Explore live aircraft activity, airport weather, aviation
-                  forecasts and pilot tools from one place. Choose a section
-                  below to get started.
+                  forecasts and pilot tools from one place.
                 </p>
               </div>
             </section>
@@ -1987,15 +1986,15 @@ function App() {
       {/* Sidebar */}
       <aside className="w-[235px] shrink-0 border-r border-white/[0.07] bg-[#0b1422] flex flex-col">
         <div className="px-6 pt-7 pb-9">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#16344b] border border-[#28516b] flex items-center justify-center">
-              <Plane size={21} className="text-[#69c8ed]" />
-            </div>
-            <div>
-              <div className="text-xl font-bold tracking-[0.22em]">VERO</div>
-              <div className="text-[9px] tracking-[0.2em] text-slate-500 mt-0.5">
-                PERSONAL FLIGHT DECK
-              </div>
+          <div className="flex flex-col items-center gap-2">
+            <img
+              src="/vero-logo.png"
+              alt="VERO"
+              className="w-full max-w-[180px] h-auto object-contain"
+            />
+
+            <div className="text-[11px] font-semibold tracking-[0.18em] text-slate-300">
+              PERSONAL FLIGHT DECK
             </div>
           </div>
         </div>
