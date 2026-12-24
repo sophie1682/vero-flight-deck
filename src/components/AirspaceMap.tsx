@@ -295,7 +295,6 @@ function AirspaceMap({ aircraftList }: AirspaceMapProps) {
     );
 
     map.on("load", () => {
-      console.log("VERO MAP: Successfully loaded");
       map.resize();
       setMapLoaded(true);
 
@@ -392,8 +391,6 @@ function AirspaceMap({ aircraftList }: AirspaceMapProps) {
         aircraftMarkersRef.current.delete(hex);
       }
     });
-
-    console.log(`VERO: Updated ${currentAircraft.size} aircraft`);
   }, [aircraftList, mapLoaded]);
 
   useEffect(() => {
@@ -547,7 +544,8 @@ function AirspaceMap({ aircraftList }: AirspaceMapProps) {
             <div className="flex items-center gap-3 p-3 border-b border-white/10">
               {/* Aircraft photograph */}
               <div className="w-36 shrink-0 rounded-lg bg-[#142538] border border-white/10 overflow-hidden flex items-center justify-center">
-                {aircraftPhoto?.hex === selectedAircraftHex &&
+                {aircraftPhoto?.hex?.toLowerCase() ===
+                  selectedAircraftHex?.toLowerCase() &&
                 (aircraftPhoto?.images?.full ||
                   aircraftPhoto?.images?.thumbnail) ? (
                   <img
